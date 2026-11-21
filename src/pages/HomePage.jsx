@@ -3,6 +3,7 @@ import { Hero } from '../components/Hero';
 import { KronstadtBanner } from '../components/KronstadtBanner';
 import { ProductGrid } from '../components/ProductGrid';
 import { Collaborations } from '../components/Collaborations';
+import { BombarderoBanner } from '../components/BombarderoBanner';
 import { ManifestoSection } from '../components/ManifestoSection';
 
 export const HomePage = () => {
@@ -19,6 +20,9 @@ export const HomePage = () => {
 
       {/* 4. Collaborations Grid */}
       <Collaborations />
+
+      {/* 4.5 Bombardero Webzine Video Banner */}
+      <BombarderoBanner />
 
       {/* 5. Manifesto / Lookbook Editorial */}
       <ManifestoSection />
