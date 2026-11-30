@@ -13,7 +13,8 @@ export default async function handler(req, res) {
     const body = req.method === 'POST' ? await parseFlowRequestBody(req) : {};
     const token = body?.token || body?.TOKEN || req.query?.token;
     if (token) {
-      await getFlowPaymentStatus(token);
+      const result = await getFlowPaymentStatus(token);
+      console.log(`Flow confirm webhook processed: order=${result?.flowData?.commerceOrder || 'unknown'} status=${result?.status}`);
     }
   } catch (err) {
     console.error('Flow confirmation webhook error:', err);

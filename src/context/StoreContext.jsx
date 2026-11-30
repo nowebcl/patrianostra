@@ -342,6 +342,23 @@ export const StoreProvider = ({ children }) => {
   }, []);
 
   // 6. Carga y sincronización de pedidos desde PocketBase para administradores
+  const refreshOrders = async () => {
+    if (!pb.authStore.isValid) return [];
+    try {
+      const records = await pb.collection('orders').getFullList({
+        requestKey: null
+      });
+      if (Array.isArray(records)) {
+        records.sort((a, b) => new Date(b.created || 0) - new Date(a.created || 0));
+        setOrders(records);
+        return records;
+      }
+    } catch (err) {
+      console.warn('No se pudieron cargar pedidos de PocketBase:', err?.message || err);
+    }
+    return [];
+  };
+
   useEffect(() => {
     let isMounted = true;
     let unsubscribeFn = null;
@@ -992,6 +1009,13 @@ export const StoreProvider = ({ children }) => {
   // ==================== ORDER ACTIONS ====================
   const createOrder = async (orderData) => {
     const orderNumber = orderData.orderNumber || `PN-CL-${Math.floor(100000 + Math.random() * 900000)}`;
+    const alreadySyncedFromServer = Boolean(orderData._syncedFromServer && orderData.id);
+    const stockAlreadyDeducted = Boolean(
+      orderData.paymentDetails?.stockDeducted ||
+      orderData.customer?.stockDeducted ||
+      alreadySyncedFromServer
+    );
+
     const newOrder = {
       ...orderData,
       orderNumber,
@@ -1004,9 +1028,10 @@ export const StoreProvider = ({ children }) => {
         minute: '2-digit'
       })
     };
+    delete newOrder._syncedFromServer;
 
-    // Deduct stock for ordered items
-    if (Array.isArray(newOrder.items)) {
+    // Deduct local stock (server already deducts PocketBase stock once for Flow orders)
+    if (!stockAlreadyDeducted && Array.isArray(newOrder.items)) {
       newOrder.items.forEach(item => {
         if (item.product && item.product.id) {
           if (item.size) {
@@ -1018,36 +1043,79 @@ export const StoreProvider = ({ children }) => {
       });
     }
 
-    // Persistir remotamente a PocketBase (createRule pública para checkout de clientes)
-    try {
-      const sanitizedItems = Array.isArray(newOrder.items) ? newOrder.items.map(it => ({
-        product: {
-          id: it.product?.id,
-          name: it.product?.name,
-          price: it.product?.price,
-          image: it.colorImage || it.product?.image || '/producto.webp'
-        },
-        size: it.size || 'Única',
-        color: it.color || it.product?.defaultColor || 'Negro',
-        colorImage: it.colorImage || it.product?.image || '/producto.webp',
-        quantity: it.quantity || 1
-      })) : [];
+    // Persistir remotamente a PocketBase haciendo upsert por orderNumber (evita duplicados)
+    if (!alreadySyncedFromServer) {
+      try {
+        const sanitizedItems = Array.isArray(newOrder.items) ? newOrder.items.map(it => ({
+          product: {
+            id: it.product?.id,
+            name: it.product?.name,
+            price: it.product?.price,
+            image: it.colorImage || it.product?.image || '/producto.webp'
+          },
+          size: it.size || 'Única',
+          color: it.color || it.product?.defaultColor || 'Negro',
+          colorImage: it.colorImage || it.product?.image || '/producto.webp',
+          quantity: it.quantity || 1
+        })) : [];
 
-      const record = await pb.collection('orders').create({
-        orderNumber: newOrder.orderNumber,
-        status: newOrder.status,
-        date: newOrder.date,
-        customer: newOrder.customer,
-        items: sanitizedItems,
-        subtotal: Number(newOrder.subtotal) || 0,
-        discountAmount: Number(newOrder.discountAmount) || 0,
-        shippingCost: Number(newOrder.shippingCost) || 0,
-        finalTotal: Number(newOrder.finalTotal) || 0,
-        trackingNumber: newOrder.trackingNumber || ''
-      });
-      newOrder.id = record.id;
-    } catch (err) {
-      console.warn('Error registrando pedido en PocketBase:', err?.message || err);
+        const enrichedCustomer = {
+          ...(newOrder.customer || {}),
+          paymentMethod: newOrder.paymentMethod || newOrder.customer?.paymentMethod || 'Flow (Webpay Plus / Tarjetas)',
+          ...(newOrder.paymentStatus ? { paymentStatus: newOrder.paymentStatus } : {})
+        };
+
+        const pbPayload = {
+          orderNumber: newOrder.orderNumber,
+          status: newOrder.status,
+          date: newOrder.date,
+          customer: enrichedCustomer,
+          items: sanitizedItems,
+          subtotal: Number(newOrder.subtotal) || 0,
+          discountAmount: Number(newOrder.discountAmount) || 0,
+          shippingCost: Number(newOrder.shippingCost) || 0,
+          finalTotal: Number(newOrder.finalTotal) || 0,
+          trackingNumber: newOrder.trackingNumber || '',
+          ...(newOrder.paymentStatus ? { paymentStatus: newOrder.paymentStatus } : {}),
+          ...(newOrder.paymentDetails ? { paymentDetails: newOrder.paymentDetails } : {})
+        };
+
+        const deterministicId = orderData.id || await (async () => {
+          try {
+            const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(newOrder.orderNumber)));
+            const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+            return `pn${hex}`.slice(0, 15);
+          } catch {
+            return undefined;
+          }
+        })();
+
+        let existingRecord = null;
+        if (pb.authStore.isValid) {
+          try {
+            const safeNum = String(newOrder.orderNumber).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            existingRecord = await pb.collection('orders').getFirstListItem(`orderNumber='${safeNum}'`, { requestKey: null });
+          } catch {
+            existingRecord = null;
+          }
+        }
+
+        const record = existingRecord
+          ? await pb.collection('orders').update(existingRecord.id, pbPayload, { requestKey: null })
+          : await pb.collection('orders').create(
+              deterministicId ? { id: deterministicId, ...pbPayload } : pbPayload,
+              { requestKey: null }
+            );
+        newOrder.id = record.id;
+      } catch (err) {
+        const msg = err?.message || '';
+        const dataErr = JSON.stringify(err?.response?.data || {});
+        if (dataErr.includes('validation_not_unique')) {
+          newOrder.id = orderData.id || newOrder.id;
+        } else {
+          console.error('Error registrando pedido en PocketBase:', msg || err);
+        }
+      }
     }
 
     setOrders(prev => [newOrder, ...prev.filter(o => o.orderNumber !== newOrder.orderNumber)]);
@@ -1250,6 +1318,7 @@ export const StoreProvider = ({ children }) => {
         createOrder,
         updateOrderStatus,
         deleteOrder,
+        refreshOrders,
         loginAdmin,
         logoutAdmin,
         updateAdminCredentials,

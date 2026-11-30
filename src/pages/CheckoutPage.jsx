@@ -137,60 +137,69 @@ export const CheckoutPage = () => {
           if (!isMounted) return;
 
           if (result.isPaid) {
-            const recoveredOrder = result.savedOrder || loadPendingOrder();
+            const serverOrder = result.savedOrder;
+            const localDraft = loadPendingOrder();
             const fallbackSubtotal = subtotal || Number(result.flowData?.amount) || finalTotal;
             const fallbackHasFreeShipping = fallbackSubtotal >= freeShippingThreshold;
 
-            const confirmedOrder = recoveredOrder || {
-              orderNumber: result.flowData?.commerceOrder || `PN-CL-${Math.floor(100000 + Math.random() * 900000)}`,
+            const serverHasFullDetails = Boolean(
+              serverOrder?.id &&
+              Array.isArray(serverOrder?.items) &&
+              serverOrder.items.length > 0 &&
+              serverOrder?.customer?.firstName
+            );
+
+            const baseOrder = serverHasFullDetails
+              ? serverOrder
+              : (localDraft || serverOrder || {
+                  orderNumber: result.flowData?.commerceOrder || `PN-CL-${Math.floor(100000 + Math.random() * 900000)}`,
+                  items: [...cart],
+                  subtotal: fallbackSubtotal,
+                  discountAmount: 0,
+                  shippingCost: 0,
+                  hasFreeShipping: fallbackHasFreeShipping,
+                  finalTotal: Number(result.flowData?.amount) || finalTotal,
+                  customer: {
+                    ...formData,
+                    shippingMethod: fallbackHasFreeShipping ? 'gratis' : 'coordinar',
+                    email: result.flowData?.payer || formData.email
+                  },
+                  date: new Date().toLocaleDateString('es-CL', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  })
+                });
+
+            const confirmedOrder = {
+              ...baseOrder,
+              ...(serverOrder?.id ? { id: serverOrder.id } : {}),
+              orderNumber: serverOrder?.orderNumber || baseOrder.orderNumber || result.flowData?.commerceOrder,
               status: 'En Preparación',
               paymentStatus: 'authorized',
-              paymentMethod: 'Flow (Webpay Plus / Tarjetas)',
               paymentDetails: {
+                ...(baseOrder.paymentDetails || {}),
+                ...(serverOrder?.paymentDetails || {}),
                 flowOrder: result.flowData?.flowOrder,
                 token: flowToken,
                 status: 'APROBADO'
               },
-              items: [...cart],
-              subtotal: fallbackSubtotal,
-              discountAmount: 0,
-              shippingCost: 0,
-              hasFreeShipping: fallbackHasFreeShipping,
-              finalTotal: Number(result.flowData?.amount) || finalTotal,
-              customer: {
-                ...formData,
-                shippingMethod: fallbackHasFreeShipping ? 'gratis' : 'coordinar',
-                email: result.flowData?.payer || formData.email
-              },
-              date: new Date().toLocaleDateString('es-CL', {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit'
-              })
-            };
-
-            confirmedOrder.status = 'En Preparación';
-            confirmedOrder.paymentStatus = 'authorized';
-            confirmedOrder.paymentDetails = {
-              ...(confirmedOrder.paymentDetails || {}),
               flowOrder: result.flowData?.flowOrder,
-              token: flowToken,
-              status: 'APROBADO'
+              paymentMethod: baseOrder.paymentMethod || 'Flow (Webpay Plus / Tarjetas)',
+              _syncedFromServer: serverHasFullDetails
             };
-            confirmedOrder.flowOrder = result.flowData?.flowOrder;
-            confirmedOrder.paymentMethod = 'Flow (Webpay Plus / Tarjetas)';
 
             sessionStorage.setItem(confirmedKey, confirmedOrder.orderNumber);
-            await createOrder(confirmedOrder);
-            setLastOrder(confirmedOrder);
+            const savedFinalOrder = await createOrder(confirmedOrder);
+            setLastOrder(savedFinalOrder);
             clearCart();
             localStorage.removeItem('pending_patria_order');
 
             // DESCARGA AUTOMÁTICA DEL PDF CON LA ORDEN DE COMPRA
             try {
-              generateOrderPdf(confirmedOrder, { autoDownload: true });
+              generateOrderPdf(savedFinalOrder, { autoDownload: true });
             } catch (pdfErr) {
               console.error('Error generando PDF de orden:', pdfErr);
             }

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { getThumbUrl } from '../../lib/pocketbase';
+import { formatCLP } from '../../utils/currency';
 
 const STATUS_COLORS = {
   'Pendiente': 'bg-amber-500/20 text-amber-300 border-amber-500/40',
@@ -230,10 +231,10 @@ export const OrderDetailModal = ({ order, isOpen, onClose }) => {
 
                   <div className="text-right shrink-0">
                     <p className="font-condensed font-bold text-white text-sm">
-                      €{(item.product?.price * (item.quantity || 1)).toFixed(2)}
+                      {formatCLP((item.product?.price || 0) * (item.quantity || 1))}
                     </p>
                     <p className="text-[11px] text-neutral-500 font-mono">
-                      {item.quantity} x €{item.product?.price?.toFixed(2)}
+                      {item.quantity} x {formatCLP(item.product?.price || 0)}
                     </p>
                   </div>
                 </div>

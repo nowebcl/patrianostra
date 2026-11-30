@@ -8,17 +8,17 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatCLP } from '../../utils/currency';
+import { isOrderConfirmed } from '../../utils/orders';
 
 export const AdminOverviewTab = ({ setActiveTab, onOpenNewProduct }) => {
   const { products, orders, updateOrderStatus, isUnderConstruction, setMaintenanceMode } = useStore();
 
-  const totalSales = orders
-    .filter(o => o.status !== 'Cancelado')
-    .reduce((sum, o) => sum + (o.finalTotal || 0), 0);
+  const confirmedOrders = orders.filter(isOrderConfirmed);
+  const totalSales = confirmedOrders.reduce((sum, o) => sum + (o.finalTotal || 0), 0);
 
-  const pendingOrders = orders.filter(o => o.status === 'Pendiente' || o.status === 'En Preparación');
+  const pendingOrders = confirmedOrders.filter(o => o.status === 'Pendiente' || o.status === 'En Preparación');
   const totalStockUnits = products.reduce((sum, p) => sum + (p.stock || 0), 0);
-  const recentOrders = orders.slice(0, 3);
+  const recentOrders = confirmedOrders.slice(0, 3);
 
   return (
     <div className="space-y-6">
@@ -106,7 +106,7 @@ export const AdminOverviewTab = ({ setActiveTab, onOpenNewProduct }) => {
             {formatCLP(totalSales)}
           </div>
           <div className="mt-3 pt-2 border-t border-neutral-800/60 flex items-center justify-between text-xs text-neutral-400 font-condensed uppercase group-hover:text-white">
-            <span>{orders.length} pedidos</span>
+            <span>{confirmedOrders.length} pedidos</span>
             <ArrowRight className="w-3.5 h-3.5 text-[#C52222]" />
           </div>
         </div>

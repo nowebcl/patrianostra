@@ -12,13 +12,16 @@ import {
   Boxes
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { isOrderConfirmed } from '../../utils/orders';
 
 export const AdminLayout = ({ activeTab, setActiveTab, onOpenNewProduct, children }) => {
   const navigate = useNavigate();
   const { adminCreds, logoutAdmin, orders, products, isUnderConstruction, setMaintenanceMode } = useStore();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  const pendingCount = orders.filter(o => o.status === 'Pendiente' || o.status === 'En Preparación').length;
+  const pendingCount = orders.filter(
+    o => isOrderConfirmed(o) && (o.status === 'Pendiente' || o.status === 'En Preparación')
+  ).length;
 
   const handleLogout = () => {
     logoutAdmin();

@@ -8,34 +8,50 @@ import {
   Mail,
   ShoppingBag, 
   Trash2,
-  ExternalLink
+  RefreshCw
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatCLP } from '../../utils/currency';
 import { getThumbUrl } from '../../lib/pocketbase';
+import { isOrderConfirmed, isOrderUnpaidOrCancelled, getOrderPaymentMethodLabel, getOrderPaymentStatus } from '../../utils/orders';
 
-const STATUS_LIST = ['TODOS', 'PENDIENTE', 'EN PREPARACIÓN', 'ENVIADO', 'ENTREGADO'];
+const STATUS_LIST = ['TODOS', 'PENDIENTE', 'EN PREPARACIÓN', 'ENVIADO', 'ENTREGADO', 'NO PAGADOS'];
 
 export const AdminOrdersTab = () => {
-  const { orders, updateOrderStatus, deleteOrder } = useStore();
+  const { orders, updateOrderStatus, deleteOrder, refreshOrders } = useStore();
   const [selectedStatus, setSelectedStatus] = useState('TODOS');
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const showNotification = (msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2500);
   };
 
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await refreshOrders();
+    setIsRefreshing(false);
+    showNotification('Pedidos actualizados desde base de datos');
+  };
+
+  const confirmedOrders = useMemo(() => orders.filter(isOrderConfirmed), [orders]);
+
   const filteredOrders = useMemo(() => {
     return orders.filter(o => {
-      if (selectedStatus !== 'TODOS' && o.status?.toUpperCase() !== selectedStatus) {
-        return false;
+      if (selectedStatus === 'NO PAGADOS') {
+        if (!isOrderUnpaidOrCancelled(o)) return false;
+      } else {
+        if (isOrderUnpaidOrCancelled(o)) return false;
+        if (selectedStatus !== 'TODOS' && o.status?.toUpperCase() !== selectedStatus) {
+          return false;
+        }
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchNum = o.orderNumber?.toLowerCase().includes(q);
-        const matchName = `${o.customer?.firstName} ${o.customer?.lastName}`.toLowerCase().includes(q);
+        const matchName = `${o.customer?.firstName || ''} ${o.customer?.lastName || ''}`.toLowerCase().includes(q);
         const matchCity = o.customer?.city?.toLowerCase().includes(q);
         const matchEmail = o.customer?.email?.toLowerCase().includes(q);
         const matchPhone = o.customer?.phone?.toLowerCase().includes(q);
@@ -55,9 +71,7 @@ export const AdminOrdersTab = () => {
     showNotification(`Tracking guardado para ${orderNumber}`);
   };
 
-  const totalSales = orders
-    .filter(o => o.status !== 'Cancelado')
-    .reduce((s, o) => s + (o.finalTotal || 0), 0);
+  const totalSales = confirmedOrders.reduce((s, o) => s + (o.finalTotal || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -77,9 +91,17 @@ export const AdminOrdersTab = () => {
             Pedidos Recibidos
           </h1>
           <p className="text-xs text-neutral-400">
-            {orders.length} pedidos registrados • Total vendido: <strong className="text-white font-mono">{formatCLP(totalSales)}</strong>
+            {confirmedOrders.length} pedidos confirmados • Total vendido: <strong className="text-white font-mono">{formatCLP(totalSales)}</strong>
           </p>
         </div>
+        <button
+          onClick={handleRefresh}
+          disabled={isRefreshing}
+          className="px-3.5 py-2 bg-[#141414] hover:bg-neutral-800 border border-neutral-800 text-neutral-200 rounded-xl text-xs font-condensed font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer self-start sm:self-auto"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 text-[#C52222] ${isRefreshing ? 'animate-spin' : ''}`} />
+          <span>{isRefreshing ? 'Actualizando...' : 'Actualizar'}</span>
+        </button>
       </div>
 
       {/* Filter Tabs & Search Bar */}
@@ -100,7 +122,12 @@ export const AdminOrdersTab = () => {
         {/* Status Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {STATUS_LIST.map(st => {
-            const count = st === 'TODOS' ? orders.length : orders.filter(o => o.status?.toUpperCase() === st).length;
+            const count =
+              st === 'TODOS'
+                ? confirmedOrders.length
+                : st === 'NO PAGADOS'
+                  ? orders.filter(isOrderUnpaidOrCancelled).length
+                  : confirmedOrders.filter(o => o.status?.toUpperCase() === st).length;
             const isSelected = selectedStatus === st;
 
             return (
@@ -178,7 +205,11 @@ export const AdminOrdersTab = () => {
                   {/* Customer Info */}
                   <div className="md:col-span-6 bg-[#080808] border border-neutral-800/80 rounded-xl p-3.5 space-y-2.5">
                     <div className="font-condensed font-bold uppercase text-white text-sm flex items-center justify-between border-b border-neutral-800/60 pb-2">
-                      <span>{order.customer?.firstName} {order.customer?.lastName}</span>
+                      <span>
+                        {(order.customer?.firstName || order.customer?.lastName)
+                          ? `${order.customer?.firstName || ''} ${order.customer?.lastName || ''}`.trim()
+                          : (order.customer?.email || 'Comprador Flow')}
+                      </span>
                       {order.customer?.rut && <span className="text-neutral-400 font-mono text-xs font-normal">RUT: {order.customer.rut}</span>}
                     </div>
 
@@ -198,7 +229,11 @@ export const AdminOrdersTab = () => {
                       {/* Dirección */}
                       <p className="flex items-start gap-1.5 text-xs">
                         <MapPin className="w-3.5 h-3.5 text-[#C52222] shrink-0 mt-0.5" />
-                        <span><strong>{order.customer?.address}</strong>, {order.customer?.city} {order.customer?.region ? `(${order.customer.region})` : ''}</span>
+                        {order.customer?.address ? (
+                          <span><strong>{order.customer.address}</strong>{order.customer?.city ? `, ${order.customer.city}` : ''} {order.customer?.region ? `(${order.customer.region})` : ''}</span>
+                        ) : (
+                          <span className="text-amber-400/90 italic">Dirección pendiente (confirmar con el comprador por email)</span>
+                        )}
                       </p>
                       
                       {/* Teléfono / WhatsApp / Llamada */}
@@ -231,11 +266,15 @@ export const AdminOrdersTab = () => {
                   {/* Items List */}
                   <div className="md:col-span-6 bg-[#080808] border border-neutral-800/80 rounded-xl p-3.5 space-y-2">
                     <span className="font-condensed font-bold uppercase text-neutral-400 text-[11px] block">
-                      Prendas ({order.items?.reduce((s, i) => s + (i.quantity || 1), 0)} u.)
+                      Prendas ({order.items?.reduce((s, i) => s + (i.quantity || 1), 0) || 0} u.)
                     </span>
 
                     <div className="space-y-1.5">
-                      {order.items?.map((item, idx) => (
+                      {(!order.items || order.items.length === 0) ? (
+                        <p className="text-amber-400/90 text-[11px] italic py-1">
+                          Pago confirmado en Flow sin detalle de prendas guardado (contactar al comprador por email para confirmar prenda/talla).
+                        </p>
+                      ) : order.items.map((item, idx) => (
                         <div key={idx} className="flex items-center justify-between gap-2 py-0.5">
                           <div className="flex items-center gap-2 min-w-0">
                             <div className="w-7 h-7 bg-neutral-900 rounded p-0.5 shrink-0 border border-neutral-800">
@@ -281,7 +320,13 @@ export const AdminOrdersTab = () => {
                   <div className="flex items-center justify-between sm:justify-end gap-3">
                     <div className="text-right">
                       <span className="text-[10px] text-neutral-500 font-condensed uppercase block">
-                        TOTAL ({order.customer?.paymentMethod || 'Webpay'})
+                        TOTAL ({getOrderPaymentMethodLabel(order)})
+                        {getOrderPaymentStatus(order) === 'pending_flow' && (
+                          <span className="ml-1.5 text-amber-400 font-bold">• PAGO PENDIENTE</span>
+                        )}
+                        {getOrderPaymentStatus(order) === 'authorized' && (
+                          <span className="ml-1.5 text-emerald-400 font-bold">• PAGADO</span>
+                        )}
                       </span>
                       <span className="font-mono text-base font-extrabold text-[#C52222]">
                         {formatCLP(order.finalTotal)}

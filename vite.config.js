@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   process.env.FLOW_API_KEY = env.FLOW_API_KEY || process.env.FLOW_API_KEY || '';
   process.env.FLOW_SECRET_KEY = env.FLOW_SECRET_KEY || process.env.FLOW_SECRET_KEY || '';
   process.env.FLOW_API_URL = env.FLOW_API_URL || process.env.FLOW_API_URL || 'https://www.flow.cl/api';
+  process.env.VITE_POCKETBASE_URL = env.VITE_POCKETBASE_URL || process.env.VITE_POCKETBASE_URL || 'https://patrianostradistropb.noweb.cl';
 
   return {
     plugins: [react(), flowApiPlugin()],
