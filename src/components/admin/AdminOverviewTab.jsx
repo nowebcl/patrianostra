@@ -175,13 +175,16 @@ export const AdminOverviewTab = ({ setActiveTab, onOpenNewProduct }) => {
         <div className="space-y-2">
           {recentOrders.map(order => (
             <div
-              key={order.orderNumber}
+              key={order.id || order.orderNumber}
               className="bg-[#080808] border border-neutral-800/60 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
             >
               <div className="truncate">
                 <span className="font-mono font-bold text-white block">{order.orderNumber}</span>
                 <span className="text-neutral-400 text-[11px] truncate block">
-                  {order.customer?.firstName} {order.customer?.lastName} • {order.customer?.city}
+                  {(order.customer?.firstName || order.customer?.lastName)
+                    ? `${order.customer?.firstName || ''} ${order.customer?.lastName || ''}`.trim()
+                    : (order.customer?.email || 'Comprador Flow')}
+                  {order.customer?.city ? ` • ${order.customer.city}` : ''}
                 </span>
               </div>
 
@@ -192,7 +195,7 @@ export const AdminOverviewTab = ({ setActiveTab, onOpenNewProduct }) => {
 
                 <select
                   value={order.status}
-                  onChange={(e) => updateOrderStatus(order.orderNumber, e.target.value)}
+                  onChange={(e) => updateOrderStatus(order.id || order.orderNumber, e.target.value)}
                   className="px-2.5 py-1 rounded-lg text-xs font-condensed font-bold uppercase bg-[#181818] border border-neutral-700 text-white cursor-pointer focus:outline-none"
                 >
                   <option value="Pendiente">🟡 Pendiente</option>

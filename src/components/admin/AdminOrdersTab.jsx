@@ -44,7 +44,7 @@ export const AdminOrdersTab = () => {
         if (!isOrderUnpaidOrCancelled(o)) return false;
       } else {
         if (isOrderUnpaidOrCancelled(o)) return false;
-        if (selectedStatus !== 'TODOS' && o.status?.toUpperCase() !== selectedStatus) {
+        if (selectedStatus !== 'TODOS' && o.status?.trim().toUpperCase() !== selectedStatus) {
           return false;
         }
       }
@@ -53,21 +53,24 @@ export const AdminOrdersTab = () => {
         const matchNum = o.orderNumber?.toLowerCase().includes(q);
         const matchName = `${o.customer?.firstName || ''} ${o.customer?.lastName || ''}`.toLowerCase().includes(q);
         const matchCity = o.customer?.city?.toLowerCase().includes(q);
+        const matchRegion = o.customer?.region?.toLowerCase().includes(q);
+        const matchRut = o.customer?.rut?.toLowerCase().includes(q);
         const matchEmail = o.customer?.email?.toLowerCase().includes(q);
         const matchPhone = o.customer?.phone?.toLowerCase().includes(q);
-        if (!matchNum && !matchName && !matchCity && !matchEmail && !matchPhone) return false;
+        const matchItems = Array.isArray(o.items) && o.items.some(it => it?.product?.name?.toLowerCase().includes(q));
+        if (!matchNum && !matchName && !matchCity && !matchRegion && !matchRut && !matchEmail && !matchPhone && !matchItems) return false;
       }
       return true;
     });
   }, [orders, selectedStatus, searchQuery]);
 
-  const handleStatusChange = (orderNumber, newStatus) => {
-    updateOrderStatus(orderNumber, newStatus);
+  const handleStatusChange = (orderKey, orderNumber, newStatus) => {
+    updateOrderStatus(orderKey, newStatus);
     showNotification(`Pedido ${orderNumber} → ${newStatus}`);
   };
 
-  const handleSaveTracking = (orderNumber, track) => {
-    updateOrderStatus(orderNumber, null, track.trim());
+  const handleSaveTracking = (orderKey, orderNumber, track) => {
+    updateOrderStatus(orderKey, null, track.trim());
     showNotification(`Tracking guardado para ${orderNumber}`);
   };
 
@@ -164,9 +167,11 @@ export const AdminOrdersTab = () => {
             const isShipped = order.status === 'Enviado';
             const isProcessing = order.status === 'En Preparación';
 
+            const orderKey = order.id || order.orderNumber;
+
             return (
               <div
-                key={order.orderNumber}
+                key={orderKey}
                 className="bg-[#111111] border border-neutral-800/80 rounded-2xl p-4 sm:p-5 space-y-4 transition-all hover:border-neutral-700"
               >
                 
@@ -183,7 +188,7 @@ export const AdminOrdersTab = () => {
 
                   <select
                     value={order.status}
-                    onChange={(e) => handleStatusChange(order.orderNumber, e.target.value)}
+                    onChange={(e) => handleStatusChange(orderKey, order.orderNumber, e.target.value)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-condensed font-bold uppercase border cursor-pointer focus:outline-none ${
                       isDelivered ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700' :
                       isShipped ? 'bg-purple-950/60 text-purple-300 border-purple-700' :
@@ -311,7 +316,7 @@ export const AdminOrdersTab = () => {
                       type="text"
                       defaultValue={order.trackingNumber || ''}
                       placeholder="Tracking Chilexpress / Starken..."
-                      onBlur={(e) => handleSaveTracking(order.orderNumber, e.target.value)}
+                      onBlur={(e) => handleSaveTracking(orderKey, order.orderNumber, e.target.value)}
                       className="w-full bg-[#080808] border border-neutral-800 rounded-lg px-2.5 py-1 text-xs text-white font-mono placeholder:text-neutral-600 focus:outline-none focus:border-[#C52222]"
                     />
                   </div>
@@ -336,7 +341,7 @@ export const AdminOrdersTab = () => {
                     <button
                       onClick={() => {
                         if (window.confirm(`¿Eliminar pedido ${order.orderNumber}?`)) {
-                          deleteOrder(order.orderNumber);
+                          deleteOrder(orderKey);
                           showNotification(`Pedido ${order.orderNumber} eliminado`);
                         }
                       }}

@@ -1122,11 +1122,13 @@ export const StoreProvider = ({ children }) => {
     return newOrder;
   };
 
-  const updateOrderStatus = async (orderNumber, newStatus, trackingNumber = null) => {
-    const targetOrder = orders.find(o => o.orderNumber === orderNumber || o.id === orderNumber);
+  const updateOrderStatus = async (orderIdOrNumber, newStatus, trackingNumber = null) => {
+    const targetOrder = orders.find(o => o.id === orderIdOrNumber || o.orderNumber === orderIdOrNumber);
+    const matchesOrder = (o) =>
+      targetOrder?.id ? o.id === targetOrder.id : (o.id === orderIdOrNumber || o.orderNumber === orderIdOrNumber);
 
     setOrders(prev => prev.map(o => {
-      if (o.orderNumber === orderNumber || o.id === orderNumber) {
+      if (matchesOrder(o)) {
         return {
           ...o,
           ...(newStatus ? { status: newStatus } : {}),
@@ -1155,9 +1157,11 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  const deleteOrder = async (orderNumber) => {
-    const targetOrder = orders.find(o => o.orderNumber === orderNumber || o.id === orderNumber);
-    setOrders(prev => prev.filter(o => o.orderNumber !== orderNumber && o.id !== orderNumber));
+  const deleteOrder = async (orderIdOrNumber) => {
+    const targetOrder = orders.find(o => o.id === orderIdOrNumber || o.orderNumber === orderIdOrNumber);
+    setOrders(prev => prev.filter(o => (
+      targetOrder?.id ? o.id !== targetOrder.id : (o.orderNumber !== orderIdOrNumber && o.id !== orderIdOrNumber)
+    )));
 
     if (pb.authStore.isValid && targetOrder) {
       try {
