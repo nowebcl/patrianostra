@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Trash2, ShoppingBag, Tag, ArrowRight, Truck } from 'lucide-react';
+import { X, Trash2, ShoppingBag, ArrowRight, Truck } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { formatCLP } from '../utils/currency';
 import { getThumbUrl } from '../lib/pocketbase';
@@ -17,16 +17,12 @@ export const CartDrawer = () => {
     discountAmount, 
     appliedCoupon, 
     couponDiscountPercent,
-    applyCoupon, 
     removeCoupon,
     freeShippingThreshold,
     hasFreeShipping,
     finalTotal,
     totalItems 
   } = useCart();
-
-  const [couponInput, setCouponInput] = useState('');
-  const [showCouponField, setShowCouponField] = useState(false);
 
   if (!isCartOpen) return null;
 
@@ -36,14 +32,6 @@ export const CartDrawer = () => {
   const handleCheckoutClick = () => {
     setIsCartOpen(false);
     navigate('/checkout');
-  };
-
-  const handleApplyCoupon = (e) => {
-    e.preventDefault();
-    if (couponInput.trim()) {
-      applyCoupon(couponInput);
-      setCouponInput('');
-    }
   };
 
   return (
@@ -165,50 +153,21 @@ export const CartDrawer = () => {
                 </div>
               ))}
 
-              {/* Coupon Form */}
-              <div className="pt-2">
-                {!showCouponField && !appliedCoupon && (
-                  <button 
-                    onClick={() => setShowCouponField(true)}
-                    className="text-[11px] font-condensed tracking-wider text-neutral-400 hover:text-white flex items-center gap-1.5 uppercase cursor-pointer"
-                  >
-                    <Tag className="w-3.5 h-3.5 text-[#C52222]" />
-                    <span>¿TIENES UN CÓDIGO DE DESCUENTO?</span>
-                  </button>
-                )}
-
-                {showCouponField && !appliedCoupon && (
-                  <form onSubmit={handleApplyCoupon} className="flex gap-2">
-                    <input 
-                      type="text"
-                      value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value)}
-                      placeholder="CÓDIGO (EJ: PATRIA10)"
-                      className="flex-1 bg-black border border-neutral-800 text-xs font-condensed tracking-wider text-white px-3 py-1.5 uppercase focus:outline-none focus:border-[#C52222]"
-                    />
-                    <button 
-                      type="submit"
-                      className="bg-neutral-900 hover:bg-[#C52222] text-white text-xs font-condensed px-3 py-1.5 uppercase font-bold tracking-wider border border-neutral-700 cursor-pointer"
-                    >
-                      APLICAR
-                    </button>
-                  </form>
-                )}
-
-                {appliedCoupon && (
+              {appliedCoupon && (
+                <div className="pt-2">
                   <div className="flex items-center justify-between bg-[#110808] border border-[#C52222]/30 px-3 py-1.5 text-xs">
                     <span className="text-[#C52222] font-condensed font-bold uppercase tracking-wider">
                       CUPÓN ACTIVO: {appliedCoupon} (-{couponDiscountPercent}%)
                     </span>
                     <button 
                       onClick={removeCoupon}
-                      className="text-neutral-500 hover:text-white text-xs font-bold"
+                      className="text-neutral-500 hover:text-white text-xs font-bold cursor-pointer"
                     >
                       ×
                     </button>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
             </div>
           )}
