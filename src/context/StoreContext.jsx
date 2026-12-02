@@ -342,6 +342,122 @@ export const StoreProvider = ({ children }) => {
   }, []);
 
   // 6. Carga y sincronización de pedidos desde PocketBase para administradores
+  const consolidateOrdersFromPb = async (records) => {
+    if (!Array.isArray(records) || records.length === 0) return [];
+
+    const isDraftRecord = (o) =>
+      (o?.paymentStatus || o?.customer?.paymentStatus) === 'pending_flow';
+
+    const byOrderNumber = new Map();
+    const standalone = [];
+
+    for (const rec of records) {
+      const num = rec?.orderNumber;
+      if (!num) {
+        standalone.push(rec);
+        continue;
+      }
+      if (!byOrderNumber.has(num)) byOrderNumber.set(num, []);
+      byOrderNumber.get(num).push(rec);
+    }
+
+    const finalRecords = [...standalone];
+
+    for (const [, group] of byOrderNumber.entries()) {
+      if (group.length === 1) {
+        finalRecords.push(group[0]);
+        continue;
+      }
+
+      const sorted = [...group].sort((a, b) => {
+        const score = (o) => {
+          let s = 0;
+          if (!isDraftRecord(o)) s += 100;
+          if (o.status === 'Entregado' || o.status === 'Enviado' || o.status === 'En Preparación') s += 20;
+          if (Array.isArray(o.items) && o.items.length > 0) s += 10;
+          if (o.customer?.address) s += 5;
+          return s;
+        };
+        const diff = score(b) - score(a);
+        if (diff !== 0) return diff;
+        return new Date(b.created || 0) - new Date(a.created || 0);
+      });
+
+      const winner = { ...sorted[0] };
+      const others = sorted.slice(1);
+      const hasNonDraftWinner = !isDraftRecord(winner);
+      const draftsToDelete = hasNonDraftWinner ? others.filter(isDraftRecord) : [];
+
+      if (draftsToDelete.length > 0) {
+        let mergedCustomer = { ...(winner.customer || {}) };
+        let mergedItems = Array.isArray(winner.items) ? [...winner.items] : [];
+        let mergedSubtotal = Number(winner.subtotal) || 0;
+        let mergedDiscount = Number(winner.discountAmount) || 0;
+        let mergedShipping = Number(winner.shippingCost) || 0;
+        let needsPbUpdate = false;
+
+        for (const draft of draftsToDelete) {
+          const dc = draft.customer || {};
+          for (const key of ['firstName', 'lastName', 'rut', 'email', 'phone', 'address', 'region', 'city', 'postalCode', 'shippingMethod']) {
+            if (!mergedCustomer[key] && dc[key]) {
+              mergedCustomer[key] = dc[key];
+              needsPbUpdate = true;
+            }
+          }
+          if (mergedItems.length === 0 && Array.isArray(draft.items) && draft.items.length > 0) {
+            mergedItems = draft.items;
+            needsPbUpdate = true;
+          }
+          if (!mergedSubtotal && draft.subtotal) {
+            mergedSubtotal = Number(draft.subtotal) || 0;
+            needsPbUpdate = true;
+          }
+          if (!mergedDiscount && draft.discountAmount) {
+            mergedDiscount = Number(draft.discountAmount) || 0;
+            needsPbUpdate = true;
+          }
+          if (!mergedShipping && draft.shippingCost) {
+            mergedShipping = Number(draft.shippingCost) || 0;
+            needsPbUpdate = true;
+          }
+        }
+
+        if (needsPbUpdate && pb.authStore.isValid && winner.id) {
+          try {
+            await pb.collection('orders').update(winner.id, {
+              customer: mergedCustomer,
+              items: mergedItems,
+              subtotal: mergedSubtotal,
+              discountAmount: mergedDiscount,
+              shippingCost: mergedShipping
+            }, { requestKey: null });
+          } catch (err) {
+            console.warn('No se pudo consolidar borrador en pedido pagado:', err?.message || err);
+          }
+        }
+
+        winner.customer = mergedCustomer;
+        winner.items = mergedItems;
+        winner.subtotal = mergedSubtotal;
+        winner.discountAmount = mergedDiscount;
+        winner.shippingCost = mergedShipping;
+
+        for (const draft of draftsToDelete) {
+          if (pb.authStore.isValid && draft.id) {
+            pb.collection('orders').delete(draft.id, { requestKey: null }).catch(() => {});
+          }
+        }
+
+        finalRecords.push(winner, ...others.filter(o => !isDraftRecord(o)));
+      } else {
+        finalRecords.push(...sorted);
+      }
+    }
+
+    finalRecords.sort((a, b) => new Date(b.created || 0) - new Date(a.created || 0));
+    return finalRecords;
+  };
+
   const refreshOrders = async () => {
     if (!pb.authStore.isValid) return [];
     try {
@@ -349,9 +465,9 @@ export const StoreProvider = ({ children }) => {
         requestKey: null
       });
       if (Array.isArray(records)) {
-        records.sort((a, b) => new Date(b.created || 0) - new Date(a.created || 0));
-        setOrders(records);
-        return records;
+        const consolidated = await consolidateOrdersFromPb(records);
+        setOrders(consolidated);
+        return consolidated;
       }
     } catch (err) {
       console.warn('No se pudieron cargar pedidos de PocketBase:', err?.message || err);
@@ -372,8 +488,8 @@ export const StoreProvider = ({ children }) => {
         });
 
         if (isMounted && Array.isArray(records)) {
-          records.sort((a, b) => new Date(b.created || 0) - new Date(a.created || 0));
-          setOrders(records);
+          const consolidated = await consolidateOrdersFromPb(records);
+          if (isMounted) setOrders(consolidated);
         }
       } catch (err) {
         console.warn('No se pudieron cargar pedidos de PocketBase:', err?.message || err);
@@ -384,12 +500,10 @@ export const StoreProvider = ({ children }) => {
 
     pb.collection('orders').subscribe('*', (e) => {
       if (!isMounted) return;
-      if (e.action === 'create') {
-        setOrders(prev => [e.record, ...prev.filter(o => o.id !== e.record.id && o.orderNumber !== e.record.orderNumber)]);
-      } else if (e.action === 'update') {
-        setOrders(prev => prev.map(o => (o.id === e.record.id || o.orderNumber === e.record.orderNumber) ? e.record : o));
+      if (e.action === 'create' || e.action === 'update') {
+        refreshOrders();
       } else if (e.action === 'delete') {
-        setOrders(prev => prev.filter(o => o.id !== e.record.id && o.orderNumber !== e.record.orderNumber));
+        setOrders(prev => prev.filter(o => o.id !== e.record.id));
       }
     }).then(unsub => {
       unsubscribeFn = unsub;

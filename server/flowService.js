@@ -104,47 +104,6 @@ function hasCustomerDetails(customer) {
   );
 }
 
-function buildCompactFlowOptional(orderDetails) {
-  if (!orderDetails) return null;
-  try {
-    const c = orderDetails.customer || {};
-    const compact = {
-      o: orderDetails.orderNumber,
-      s: Number(orderDetails.subtotal) || 0,
-      d: Number(orderDetails.discountAmount) || 0,
-      t: Number(orderDetails.finalTotal) || 0,
-      c: {
-        fn: (c.firstName || '').slice(0, 40),
-        ln: (c.lastName || '').slice(0, 40),
-        r: (c.rut || '').slice(0, 20),
-        e: (c.email || '').slice(0, 80),
-        p: (c.phone || '').slice(0, 25),
-        a: (c.address || '').slice(0, 100),
-        rg: (c.region || '').slice(0, 50),
-        ct: (c.city || '').slice(0, 40),
-        pc: (c.postalCode || '').slice(0, 15),
-        sm: c.shippingMethod || 'coordinar'
-      },
-      i: sanitizeOrderItems(orderDetails.items).slice(0, 12).map(it => ({
-        id: it.product.id,
-        n: (it.product.name || '').slice(0, 50),
-        p: it.product.price,
-        s: it.size,
-        c: it.color,
-        q: it.quantity
-      }))
-    };
-    const json = JSON.stringify(compact);
-    if (json.length <= 1900) return json;
-    // Si supera el límite con ítems, priorizar al menos datos de contacto y dirección
-    compact.i = compact.i.map(it => ({ id: it.id, n: it.n.slice(0, 25), p: it.p, s: it.s, q: it.q }));
-    const shorter = JSON.stringify(compact);
-    return shorter.length <= 1900 ? shorter : null;
-  } catch {
-    return null;
-  }
-}
-
 function parseFlowOptionalOrder(optionalRaw, flowData = {}) {
   if (!optionalRaw) return null;
   try {
@@ -530,8 +489,6 @@ export async function createFlowPayment({
   const baseUrl = clientOrigin || 'http://localhost:3000';
   const cleanEmail = sanitizeFlowEmail(email);
 
-  const compactOptional = buildCompactFlowOptional(orderDetails);
-
   const params = {
     apiKey,
     commerceOrder: String(commerceOrder || `PN-${Date.now()}`),
@@ -540,8 +497,7 @@ export async function createFlowPayment({
     amount: cleanAmount,
     email: cleanEmail,
     urlConfirmation: `${baseUrl}/api/flow/confirm`,
-    urlReturn: `${baseUrl}/api/flow/return`,
-    ...(compactOptional ? { optional: compactOptional } : {})
+    urlReturn: `${baseUrl}/api/flow/return`
   };
 
   const s = signFlowParams(params, secretKey);
@@ -569,10 +525,11 @@ export async function createFlowPayment({
     throw new Error(errorMsg);
   }
 
+  const orderNumber = orderDetails?.orderNumber || params.commerceOrder;
   const orderPayload = orderDetails
     ? {
         ...orderDetails,
-        orderNumber: orderDetails.orderNumber || params.commerceOrder,
+        orderNumber,
         status: 'Pendiente',
         paymentStatus: 'pending_flow',
         paymentMethod: orderDetails.paymentMethod || 'Flow (Webpay Plus / Tarjetas)',
@@ -585,16 +542,20 @@ export async function createFlowPayment({
       }
     : null;
 
-  // Si el servidor tiene credenciales de admin de PocketBase, persistir estado pendiente (y actualizar luego con PATCH).
-  // Sin credenciales de admin en servidor, guardamos en caché + Flow optional y creamos el registro en PocketBase al confirmarse el pago (status=2) usando ID determinístico.
+  // Persistir inmediatamente el borrador completo en PocketBase antes de redirigir a Flow:
+  // - Con credenciales de servidor: usa el ID definitivo y luego lo actualiza con PATCH.
+  // - Sin credenciales de servidor: guarda un borrador con ID ':draft' (que el panel admin fusiona automáticamente con el registro pagado).
   let pbOrder = null;
   if (orderPayload) {
     const serverAuth = await getPocketBaseAuthHeaders();
-    if (serverAuth.Authorization) {
-      pbOrder = await upsertPocketBaseOrder(orderPayload);
-    }
+    pbOrder = await upsertPocketBaseOrder(
+      serverAuth.Authorization
+        ? orderPayload
+        : { ...orderPayload, id: deriveDeterministicOrderId(`${orderNumber}:draft`) }
+    );
     pendingOrders.set(data.token, {
       ...(pbOrder || orderPayload),
+      id: deriveDeterministicOrderId(orderNumber),
       flowToken: data.token,
       flowOrder: data.flowOrder,
       createdAt: Date.now()
