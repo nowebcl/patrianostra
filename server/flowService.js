@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { validateCoupon } from '../src/utils/coupons.js';
 
 // In-memory cache for orders created in this session (fast fallback)
 const pendingOrders = new Map();
@@ -426,6 +427,29 @@ export function validateFlowOrderPayload({ commerceOrder, amount, orderDetails }
     }, 0);
 
     const discount = Math.max(0, Number(orderDetails.discountAmount || 0));
+
+    if (orderDetails.appliedCoupon) {
+      const couponCheck = validateCoupon(orderDetails.appliedCoupon);
+      if (!couponCheck.valid) {
+        return {
+          valid: false,
+          error: couponCheck.message
+        };
+      }
+      const maxDiscount = Math.round((calculatedSubtotal * couponCheck.percent) / 100);
+      if (discount > maxDiscount + 1) {
+        return {
+          valid: false,
+          error: 'El monto de descuento excede el porcentaje permitido por el cupón.'
+        };
+      }
+    } else if (discount > 0) {
+      return {
+        valid: false,
+        error: 'Cupón de descuento no válido o expirado.'
+      };
+    }
+
     const expectedTotal = Math.max(350, calculatedSubtotal - discount);
 
     if (numAmount < expectedTotal) {

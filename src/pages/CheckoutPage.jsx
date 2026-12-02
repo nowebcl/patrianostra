@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ShieldCheck, CheckCircle2, Truck, ArrowLeft, Download, ShoppingBag, Sparkles, Check, Mail, Loader2, AlertCircle } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, Truck, ArrowLeft, Download, ShoppingBag, Sparkles, Check, Mail, Loader2, AlertCircle, Tag } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useStore } from '../context/StoreContext';
 import { formatCLP } from '../utils/currency';
 import { getThumbUrl } from '../lib/pocketbase';
 import { initFlowPayment, checkFlowPaymentStatus, redirectToFlow } from '../services/paymentService';
 import { generateOrderPdf } from '../utils/orderReceiptPdf';
+import { validateCoupon } from '../utils/coupons';
 
 const CHILE_REGIONS = [
   'Región Metropolitana de Santiago',
@@ -45,7 +46,9 @@ export const CheckoutPage = () => {
     subtotal, 
     discountAmount, 
     appliedCoupon, 
-    couponDiscountPercent, 
+    couponDiscountPercent,
+    applyCoupon,
+    removeCoupon,
     freeShippingThreshold,
     hasFreeShipping,
     shippingCost, 
@@ -66,6 +69,7 @@ export const CheckoutPage = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isVerifyingFlow, setIsVerifyingFlow] = useState(Boolean(flowStatus === 'flow_return' && flowToken));
   const [flowErrorMessage, setFlowErrorMessage] = useState(null);
+  const [couponInput, setCouponInput] = useState('');
 
   const [formData, setFormData] = useState({
     email: '',
@@ -278,6 +282,14 @@ export const CheckoutPage = () => {
 
   const handleConfirmOrder = async (e) => {
     e.preventDefault();
+    if (appliedCoupon) {
+      const couponCheck = validateCoupon(appliedCoupon);
+      if (!couponCheck.valid) {
+        removeCoupon();
+        showToast(couponCheck.message);
+        return;
+      }
+    }
     setIsProcessing(true);
     setFlowErrorMessage(null);
 
@@ -897,6 +909,59 @@ export const CheckoutPage = () => {
                     <span className="font-condensed font-bold text-white">{formatCLP(item.product.price * item.quantity)}</span>
                   </div>
                 ))}
+              </div>
+
+              {/* Coupon Box */}
+              <div className="border-t border-neutral-900 pt-4 mb-4">
+                {!appliedCoupon ? (
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Tag className="w-3.5 h-3.5 text-[#C52222] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={couponInput}
+                        onChange={(e) => setCouponInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            if (couponInput.trim()) {
+                              const res = applyCoupon(couponInput);
+                              if (res.success) setCouponInput('');
+                            }
+                          }
+                        }}
+                        placeholder="CÓDIGO DE DESCUENTO"
+                        className="w-full bg-black border border-neutral-800 text-xs font-condensed tracking-wider text-white pl-8 pr-3 py-2 uppercase focus:outline-none focus:border-[#C52222]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (couponInput.trim()) {
+                          const res = applyCoupon(couponInput);
+                          if (res.success) setCouponInput('');
+                        }
+                      }}
+                      className="bg-neutral-900 hover:bg-[#C52222] text-white text-xs font-condensed px-3.5 py-2 uppercase font-bold tracking-wider border border-neutral-700 cursor-pointer transition-colors"
+                    >
+                      APLICAR
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between bg-[#110808] border border-[#C52222]/40 px-3 py-2 text-xs">
+                    <span className="text-[#C52222] font-condensed font-bold uppercase tracking-wider">
+                      CUPÓN ACTIVO: {appliedCoupon} (-{couponDiscountPercent}%)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={removeCoupon}
+                      className="text-neutral-400 hover:text-white text-sm font-bold px-1 cursor-pointer"
+                      title="Quitar cupón"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Price Calculations */}

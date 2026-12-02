@@ -1,17 +1,10 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useStore } from './StoreContext';
 import { getSizeStock } from '../utils/stock';
+import { validateCoupon } from '../utils/coupons';
 
 export const FREE_SHIPPING_THRESHOLD = 70000;
 const CART_STORAGE_KEY = 'patria_nostra_cart';
-
-const COUPON_DISCOUNTS = {
-  PATRIA10: 10,
-  CHILE10: 10,
-  DESCUENTO: 10,
-  PATRIA20: 20,
-  VIP: 20
-};
 
 const CartContext = createContext();
 
@@ -158,11 +151,10 @@ export const CartProvider = ({ children }) => {
     if (Array.isArray(items) && items.length > 0) {
       setCart(items.filter(it => it && it.product));
     }
-    const cleanCode = couponCode ? String(couponCode).trim().toUpperCase() : '';
-    const percent = COUPON_DISCOUNTS[cleanCode] || 0;
-    if (percent > 0) {
-      setAppliedCoupon(cleanCode);
-      setCouponDiscountPercent(percent);
+    const check = couponCode ? validateCoupon(couponCode) : null;
+    if (check?.valid) {
+      setAppliedCoupon(check.code);
+      setCouponDiscountPercent(check.percent);
     } else {
       setAppliedCoupon(null);
       setCouponDiscountPercent(0);
@@ -170,16 +162,15 @@ export const CartProvider = ({ children }) => {
   };
 
   const applyCoupon = (code) => {
-    const clean = code.trim().toUpperCase();
-    const percent = COUPON_DISCOUNTS[clean] || 0;
-    if (percent > 0) {
-      setAppliedCoupon(clean);
-      setCouponDiscountPercent(percent);
-      showToast(percent === 20 ? '¡Cupón VIP del 20% aplicado!' : `¡Cupón del ${percent}% aplicado con éxito!`);
-      return { success: true, message: `Cupón del ${percent}% aplicado` };
+    const check = validateCoupon(code);
+    if (check.valid) {
+      setAppliedCoupon(check.code);
+      setCouponDiscountPercent(check.percent);
+      showToast(check.message);
+      return { success: true, message: check.message };
     } else {
-      showToast('Cupón no válido o expirado');
-      return { success: false, message: 'Cupón no válido' };
+      showToast(check.message);
+      return { success: false, message: check.message };
     }
   };
 
@@ -189,9 +180,37 @@ export const CartProvider = ({ children }) => {
     showToast('Cupón eliminado');
   };
 
+  // Verificar expiración automática de cupones temporales si la pestaña queda abierta
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    const check = validateCoupon(appliedCoupon);
+    if (!check.valid) {
+      setAppliedCoupon(null);
+      setCouponDiscountPercent(0);
+      return;
+    }
+    if (typeof check.entry?.endsAt === 'number') {
+      const remainingMs = check.entry.endsAt - Date.now();
+      if (remainingMs <= 0) {
+        setAppliedCoupon(null);
+        setCouponDiscountPercent(0);
+        return;
+      }
+      const timerId = setTimeout(() => {
+        setAppliedCoupon(null);
+        setCouponDiscountPercent(0);
+        showToast(`El código ${check.code} ha expirado`);
+      }, Math.min(remainingMs, 2147483647));
+      return () => clearTimeout(timerId);
+    }
+  }, [appliedCoupon]);
+
+  const activeCouponCheck = appliedCoupon ? validateCoupon(appliedCoupon) : null;
+  const effectiveDiscountPercent = activeCouponCheck?.valid ? activeCouponCheck.percent : 0;
+
   const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + (item.product.price * item.quantity), 0);
-  const discountAmount = Math.round((subtotal * couponDiscountPercent) / 100);
+  const discountAmount = Math.round((subtotal * effectiveDiscountPercent) / 100);
   const freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   const hasFreeShipping = subtotal >= freeShippingThreshold;
   const shippingCost = 0;
@@ -209,8 +228,8 @@ export const CartProvider = ({ children }) => {
         totalItems,
         subtotal,
         discountAmount,
-        appliedCoupon,
-        couponDiscountPercent,
+        appliedCoupon: activeCouponCheck?.valid ? appliedCoupon : null,
+        couponDiscountPercent: effectiveDiscountPercent,
         applyCoupon,
         removeCoupon,
         freeShippingThreshold,
